@@ -5,30 +5,41 @@ import mlflow
 import mlflow.sklearn
 import joblib
 import pandas as pd
- 
+
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.naive_bayes import MultinomialNB
 from sklearn.pipeline import Pipeline
-from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score, classification_report
- 
+from sklearn.metrics import (
+    accuracy_score,
+    f1_score,
+    precision_score,
+    recall_score,
+    classification_report,
+)
+
 EXPERIMENT_NAME = "Analyse de Sentiments Twitter"
 mlflow.set_experiment(EXPERIMENT_NAME)
- 
+
+
 def train_and_log(model_name, vectorizer, classifier):
+    """
+    Entraîne un modèle, log les paramètres / métriques / artefacts dans MLflow
+    et renvoie (metrics_dict, pipeline_entraine).
+    """
     with mlflow.start_run(run_name=model_name):
-        # 1) Charger données
+        # 1) Charger les données
         train_df = pd.read_csv(os.path.join("data", "train.csv"))
-        test_df  = pd.read_csv(os.path.join("data", "test.csv"))
+        test_df = pd.read_csv(os.path.join("data", "test.csv"))
         X_train, y_train = train_df["clean_text"].astype(str), train_df["sentiment"]
-        X_test,  y_test  = test_df["clean_text"].astype(str),  test_df["sentiment"]
- 
+        X_test, y_test = test_df["clean_text"].astype(str), test_df["sentiment"]
+
         # 2) Construire le pipeline
         pipe = Pipeline([
             ("tfidf", vectorizer),
-            ("clf", classifier)
+            ("clf", classifier),
         ])
- 
+
         # 3) Logger les paramètres importants
         params = pipe.get_params()
         mlflow.log_param("model_type", model_name)
@@ -36,29 +47,29 @@ def train_and_log(model_name, vectorizer, classifier):
         mlflow.log_param("tfidf_min_df", params.get("tfidf__min_df"))
         mlflow.log_param("tfidf_max_df", params.get("tfidf__max_df"))
         mlflow.log_param("tfidf_max_features", params.get("tfidf__max_features"))
- 
+
         if model_name == "LogisticRegression":
             mlflow.log_param("clf_max_iter", params.get("clf__max_iter"))
             mlflow.log_param("clf_C", params.get("clf__C"))
         if model_name == "NaiveBayes":
             mlflow.log_param("clf_alpha", params.get("clf__alpha"))
- 
+
         # 4) Entraîner
         print(f"🚀 Entraînement {model_name}…")
         pipe.fit(X_train, y_train)
- 
+
         # 5) Évaluer (sur test) et logger métriques
         y_pred = pipe.predict(X_test)
         acc = accuracy_score(y_test, y_pred)
-        f1  = f1_score(y_test, y_pred)
+        f1 = f1_score(y_test, y_pred)
         prec = precision_score(y_test, y_pred)
-        rec  = recall_score(y_test, y_pred)
- 
+        rec = recall_score(y_test, y_pred)
+
         mlflow.log_metric("accuracy", acc)
         mlflow.log_metric("f1", f1)
         mlflow.log_metric("precision", prec)
         mlflow.log_metric("recall", rec)
- 
+
         # 6) Sauver un rapport lisible comme artefact
         report_txt = classification_report(y_test, y_pred, digits=4)
         os.makedirs("models", exist_ok=True)
@@ -66,21 +77,50 @@ def train_and_log(model_name, vectorizer, classifier):
         with open(report_path, "w", encoding="utf-8") as f:
             f.write(report_txt)
         mlflow.log_artifact(report_path)
- 
+
         # 7) Logger le modèle entraîné dans MLflow
         mlflow.sklearn.log_model(pipe, artifact_path=f"{model_name}_pipeline")
         print(f"✅ {model_name} loggé dans MLflow (params, metrics, modèle).")
- 
+
+        # ➕ Retourner les métriques + le modèle
+        metrics = {
+            "accuracy": acc,
+            "f1": f1,
+            "precision": prec,
+            "recall": rec,
+        }
+        return metrics, pipe
+
+
 def main():
-    # Vectoriseur commun
+    # Vectoriseur (mêmes hyperparamètres pour les deux modèles)
     vectorizer = TfidfVectorizer(ngram_range=(1, 2), min_df=2, max_df=0.9)
- 
+
     # 2 modèles
     lr = LogisticRegression(max_iter=1000)
     nb = MultinomialNB()
- 
-    train_and_log("LogisticRegression", vectorizer, lr)
-    train_and_log("NaiveBayes",       vectorizer, nb)
- 
+
+    # Entraîner les deux modèles et récupérer leurs métriques + modèles
+    lr_metrics, lr_model = train_and_log("LogisticRegression", vectorizer, lr)
+    nb_metrics, nb_model = train_and_log("NaiveBayes", vectorizer, nb)
+
+    # Sélection du meilleur modèle selon F1
+    if lr_metrics["f1"] >= nb_metrics["f1"]:
+        best_name = "LogisticRegression"
+        best_model = lr_model
+        best_f1 = lr_metrics["f1"]
+    else:
+        best_name = "NaiveBayes"
+        best_model = nb_model
+        best_f1 = nb_metrics["f1"]
+
+    # Sauvegarde de l'alias best_model.joblib pour evaluate.py
+    os.makedirs("models", exist_ok=True)
+    best_path = os.path.join("models", "best_model.joblib")
+    joblib.dump(best_model, best_path)
+    print(f"🏆 Meilleur modèle : {best_name} (F1={best_f1:.4f})")
+    print(f"💾 Sauvegardé sous : {best_path}")
+
+
 if __name__ == "__main__":
     main()
