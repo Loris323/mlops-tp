@@ -2,9 +2,9 @@ name: CI-ML-Pipeline
 
 on:
   push:
-    branches: [ master ]
+    branches: [ main ]
   pull_request:
-    branches: [ master ]
+    branches: [ main ]
 
 jobs:
   train-and-evaluate:
